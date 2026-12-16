@@ -1,6 +1,6 @@
 # Cortensor Bounty & PR Triage Agent
 
-[Watch the 1m 50s demo with English captions](https://youtu.be/wAuELLwObhI) · [Community submission #229](https://github.com/cortensor/community-projects/pull/229) · [Run the offline checks](#setup--run) · [Read the SDK findings](WHAT_WE_LEARNED.md)
+[DoraHacks Build 55015](https://dorahacks.io/build/55015) · [Watch the 1m 50s demo with English captions](https://youtu.be/wAuELLwObhI) · [Community submission #229](https://github.com/cortensor/community-projects/pull/229) · [Run the offline checks](#setup--run) · [Read the SDK findings](WHAT_WE_LEARNED.md)
 
 A local-first, inspectable AI agent built with **OpenMinion 0.1 Python SDK** (`openminion==0.1.27`) for [Cortensor Hackathon #5 on DoraHacks](https://dorahacks.io/hackathon/2418/detail).
 
