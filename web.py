@@ -286,6 +286,8 @@ HTML_PAGE = """<!DOCTYPE html>
       font-size: 14px;
       color: #bfdbfe;
       overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
       line-height: 1.5;
     }
     .bottom-grid {
@@ -374,7 +376,7 @@ HTML_PAGE = """<!DOCTYPE html>
           <div id="summaryBox" class="summary-box"></div>
           <div id="actionBox" class="action-box"></div>
 
-          <h2>Live Competing Submissions Detected on GitHub</h2>
+          <h2 id="evidenceHeading">Live Competing Submissions Detected on GitHub</h2>
           <table class="evidence-table">
             <thead><tr><th>Hunter / Bot</th><th>Signal</th><th>Live Comment Excerpt</th></tr></thead>
             <tbody id="evidenceBody"></tbody>
@@ -538,9 +540,11 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
       const tbody = document.getElementById('evidenceBody');
       tbody.innerHTML = '';
       const samples = issueData.competing_samples || [];
+      document.getElementById('evidenceHeading').textContent =
+        `Live Competing Submissions Detected on GitHub (Showing Top ${samples.length} of ${ver.rule_competing_attempts})`;
       for (const s of samples) {
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td><strong>@${s.user}</strong></td><td><span class="tag-pill">${s.tag}</span></td><td>${s.snippet.replace(/</g, '&lt;')}</td>`;
+        tr.innerHTML = `<td><strong>@${s.user}</strong></td><td><span class="tag-pill">${s.tag}</span></td><td>${s.snippet.replace(/</g, '&lt;')}...</td>`;
         tbody.appendChild(tr);
       }
 
@@ -607,12 +611,16 @@ class TriageHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
         elif path == "/api/pytest":
             proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-v"],
+                [sys.executable, "-m", "pytest", "-v", "--tb=short"],
                 capture_output=True,
                 text=True,
                 timeout=30,
             )
-            self._send_json({"returncode": proc.returncode, "output": proc.stdout + proc.stderr})
+            cleaned = (proc.stdout + proc.stderr).replace(
+                r"C:\Users\Administrator\.gemini\antigravity\scratch\cortensor-agent",
+                "<workspace>/cortensor-agent",
+            )
+            self._send_json({"returncode": proc.returncode, "output": cleaned})
         elif path.startswith("/api/triage/status/"):
             job_id = path.rsplit("/", 1)[-1]
             with JOBS_LOCK:
