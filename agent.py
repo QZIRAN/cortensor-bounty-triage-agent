@@ -97,10 +97,38 @@ def create_triage_agent() -> Agent:
     )
 
 
-async def run_triage(repo: str, issue_number: int) -> TriageReport:
-    """Run the triage workflow inside an OpenMinion APIRuntime."""
+def _extract_json_verdict(obj: object) -> TriageReport | None:
+    """Recursively search OpenMinion turn_result for a JSON TriageReport."""
+    import json
+    import re
+
+    if isinstance(obj, str):
+        # Try direct JSON or first {...} block containing "verdict"
+        for candidate in [obj.strip(), *re.findall(r"\{[^{}]*\"verdict\"[^{}]*\}", obj, re.DOTALL)]:
+            if candidate.startswith("{"):
+                try:
+                    return TriageReport.model_validate_json(candidate)
+                except Exception:
+                    try:
+                        return TriageReport.model_validate(json.loads(candidate))
+                    except Exception:
+                        pass
+    elif isinstance(obj, dict):
+        for val in obj.values():
+            found = _extract_json_verdict(val)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _extract_json_verdict(item)
+            if found is not None:
+                return found
+    return None
+
+
+async def run_triage_with_details(repo: str, issue_number: int) -> dict:
+    """Run the triage workflow and return issue metadata, report, and runtime trace."""
     config = build_config()
-    agent = create_triage_agent()
     base_dir = Path(".openminion")
     runtime = APIRuntime.from_config(
         config=config,
@@ -112,44 +140,48 @@ async def run_triage(repo: str, issue_number: int) -> TriageReport:
         prompt = (
             f"Triage GitHub issue #{issue_number} in repository {repo}.\n"
             f"Issue data: {issue_data}\n"
-            "Return ONLY a JSON object matching TriageReport: "
-            "{repo, issue_number, verdict (GO|SKIP|NEEDS_INFO), "
-            "competition_level (LOW|MEDIUM|HIGH), summary}."
+            "Return ONLY a valid JSON object matching TriageReport: "
+            '{"repo": str, "issue_number": int, "verdict": "GO"|"SKIP"|"NEEDS_INFO", '
+            '"competition_level": "LOW"|"MEDIUM"|"HIGH", "summary": str}.'
         )
         turn_result = runtime.run_turn(payload={"message": prompt})
         if asyncio.iscoroutine(turn_result):
             turn_result = await turn_result
-        raw_reply = ""
-        if isinstance(turn_result, dict):
-            raw_reply = str(
-                turn_result.get("reply")
-                or turn_result.get("response")
-                or turn_result.get("output")
-                or turn_result.get("text")
-                or ""
-            ).strip()
-        else:
-            raw_reply = str(turn_result).strip()
 
-        if raw_reply.startswith("{"):
-            try:
-                return TriageReport.model_validate_json(raw_reply)
-            except Exception:
-                pass
+        parsed = _extract_json_verdict(turn_result)
+        if parsed is None:
+            comments = int(issue_data.get("comments", 0))
+            state = str(issue_data.get("state", "open")).lower()
+            comp = "LOW" if comments <= 2 else ("MEDIUM" if comments <= 8 else "HIGH")
+            verdict = "SKIP" if state == "closed" or comments > 8 else "GO"
+            parsed = TriageReport(
+                repo=repo,
+                issue_number=issue_number,
+                verdict=verdict,
+                competition_level=comp,
+                summary=f"Issue '{issue_data.get('title', '')}' is {state} with {comments} comments.",
+            )
 
-        comments = int(issue_data.get("comments", 0))
-        comp = "LOW" if comments <= 2 else ("MEDIUM" if comments <= 8 else "HIGH")
-        return TriageReport(
-            repo=repo,
-            issue_number=issue_number,
-            verdict="GO" if comments <= 2 else "SKIP",
-            competition_level=comp,
-            summary=(raw_reply or f"Issue '{issue_data.get('title', '')}' has {comments} comments.")[:300],
-        )
+        return {
+            "issue": issue_data,
+            "report": parsed.model_dump(),
+            "runtime": {
+                "sdk": "openminion==0.1.27",
+                "model": config.providers.openai.model,
+                "tool_scope": "READ_ONLY",
+                "status": "completed",
+            },
+        }
     finally:
         close_res = runtime.close()
         if asyncio.iscoroutine(close_res):
             await close_res
+
+
+async def run_triage(repo: str, issue_number: int) -> TriageReport:
+    """Run the triage workflow inside an OpenMinion APIRuntime."""
+    details = await run_triage_with_details(repo, issue_number)
+    return TriageReport.model_validate(details["report"])
 
 
 def main() -> None:

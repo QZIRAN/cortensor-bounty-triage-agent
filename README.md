@@ -18,7 +18,12 @@ export OPENMINION_BASE_URL="https://api.openai.com/v1"
 export OPENMINION_API_KEY="your-api-key"
 export OPENMINION_MODEL="gpt-4o-mini"
 
+# CLI mode
 python agent.py --repo openminion/openminion --issue 1
+
+# Local Web Dashboard mode
+python web.py
+# Open http://127.0.0.1:8765
 ```
 
 ## OpenMinion 0.1 Building Blocks Tested
