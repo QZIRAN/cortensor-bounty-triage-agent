@@ -17,7 +17,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      - name: Run unit & contract tests (21 tests)
+      - name: Run unit and workflow contract tests
         run: python -m pytest -v
       - name: Run OpenMinion 0.1.27 SDK bug repro
         run: python repro_sdk_finding.py
+      - name: Compare single-report handling across SDK and app
+        run: python repro_output_shape.py

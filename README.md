@@ -6,6 +6,12 @@ A local-first, inspectable AI agent built with **OpenMinion 0.1 Python SDK** (`o
 
 It inspects public GitHub issues/bounties, evaluates competition level (e.g. comment count), and outputs a structured `TriageReport` JSON verdict (`GO` / `SKIP` / `NEEDS_INFO`) so builders can focus on high-ROI tasks.
 
+## Can a batch be mistaken for one verdict?
+
+[OpenMinion issue #1218](https://github.com/openminion/openminion/issues/1218) · [Offline reproduction](repro_output_shape.py) · [Results and scope](WHAT_WE_LEARNED.md#single-report-validation)
+
+On SDK 0.1.27, a controlled two-report reply produced SKIP for issue 274. Reversing the records produced GO for issue 541. Both SDK calls succeeded even though the declared output was one report. The application rejects batches and asks for a single report again. After two invalid replies it flags a rule estimate for review.
+
 ## Evaluate the two recorded runs
 
 | Issue | Comments | Signals | Model verdict |
@@ -36,6 +42,7 @@ Tested with Python 3.12 and OpenMinion 0.1.27. Run from the project directory in
 pip install -r requirements.txt
 python -m pytest -v
 python repro_sdk_finding.py
+python repro_output_shape.py
 ```
 
 To run against a live OpenAI-compatible or Cortensor Portal endpoint:
