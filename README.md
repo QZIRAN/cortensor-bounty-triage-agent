@@ -1,5 +1,7 @@
 # Cortensor Bounty & PR Triage Agent
 
+[Watch the 1m 50s demo with English captions](https://youtu.be/wAuELLwObhI) · [Run the offline checks](#setup--run) · [Read the SDK findings](WHAT_WE_LEARNED.md)
+
 A local-first, inspectable AI agent built with **OpenMinion 0.1 Python SDK** (`openminion==0.1.27`) for **Cortensor Hackathon #5**.
 
 It inspects public GitHub issues/bounties, evaluates competition level (e.g. comment count), and outputs a structured `TriageReport` JSON verdict (`GO` / `SKIP` / `NEEDS_INFO`) so builders can focus on high-ROI tasks.
@@ -76,9 +78,9 @@ Run `python repro_sdk_finding.py` to compare provider configuration and reproduc
 - **What worked well**: `OpenMinionConfig.from_dict`, `APIRuntime.from_config`, `@tool(min_scope="READ_ONLY", idempotent=True)`, SQLite session/memory migrations, and Pydantic `TriageReport` ran end-to-end against live OpenAI-compatible model endpoints (`HTTP 200 OK`).
 - **Finding #1 — Silent Model Override Drop (`repro_sdk_finding.py`)**:
   - **Reproduce**: Run `python repro_sdk_finding.py`.
-  - **Expected**: Setting `model` under `agents.default` in `OpenMinionConfig.from_dict(...)` overrides the active model.
+  - **Expected**: An unsupported key should trigger a diagnostic.
   - **Observed**: It is silently ignored and falls back to `providers.openai.model = "gpt-4.1-mini"`.
-  - **Workaround**: Place `model` directly under `providers.openai.model`.
+  - **Workaround**: Use `providers.openai.model` for the provider default or `agents.default.provider_config_overrides.model` for a per-agent selection.
   - **Suggested improvement**: Emit a `ConfigValidationError` or warning on unrecognized keys under `agents.<id>`.
 - **Finding #2 — SDK Ergonomics & Onboarding Documentation Gap**:
   - **Observed**: `APIRuntime.from_config` requires keyword-only arguments (`config=`, `home_root=`, `data_root=`), does not implement `async with`, and exposes `run_turn(payload=...)` rather than `run(...)`, while minimal Python SDK examples are absent from the PyPI wheel metadata.

@@ -109,16 +109,8 @@ def build_config(
     return OpenMinionConfig.from_dict(
         {
             "workspace": workspace,
-            "runtime": {
-                "provider": "openai",
-                "model": resolved_model,
-            },
-            "agents": {
-                "default": {
-                    "provider": "openai",
-                    "model": resolved_model,
-                }
-            },
+            "runtime": {"provider": "openai"},
+            "agents": {"default": {"provider": "openai"}},
             "providers": {
                 "openai": {
                     "type": "openai",

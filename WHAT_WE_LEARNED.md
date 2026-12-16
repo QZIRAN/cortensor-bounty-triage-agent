@@ -1,6 +1,6 @@
 # What We Learned — Actionable OpenMinion 0.1.27 Feedback
 
-During end-to-end integration and live model testing on `openminion==0.1.27` (Windows 11, Python 3.12.10), we identified **two concrete config bugs** and **one SDK onboarding gap**, all backed by minimal reproducible scripts and an upstream patch.
+We reproduced two previously reported configuration problems on Windows with Python 3.12.10 and OpenMinion 0.1.27. Earlier reports cover [the migration hint (#1066)](https://github.com/openminion/openminion/issues/1066) and [unsupported model keys (#1075)](https://github.com/openminion/openminion/issues/1075). This project contributes an offline comparison, a local diagnostic patch and a runtime integration example. No original discovery or upstream acceptance is claimed.
 
 ---
 
@@ -23,7 +23,7 @@ During end-to-end integration and live model testing on `openminion==0.1.27` (Wi
 - **Reproducible script**: Run `python repro_sdk_finding.py`
 - **Expected**: Setting `"model": "my-custom-model"` under `agents.default` overrides the active model (or raises a validation error).
 - **Observed**: `OpenMinionConfig.from_dict(...)` silently ignores `agents.default.model` and falls back to `providers.openai.model = "gpt-4.1-mini"`.
-- **Workaround**: Place `"model"` directly under `providers.openai.model`.
+- **Workaround**: Use `providers.openai.model` for shared configuration. Case 2 also verifies that the parser retains `agents.default.provider_config_overrides.model` for an individual agent. This check covers parsing only.
 - **Recommended Improvement**: Emit a `ConfigValidationError` (or warning) when unknown keys such as `model` appear under `agents.<id>`.
 
 ---
