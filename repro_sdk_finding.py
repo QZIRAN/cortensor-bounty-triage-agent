@@ -42,3 +42,14 @@ cfg_fix = OpenMinionConfig.from_dict(
     }
 )
 print(f"Observed model : {cfg_fix.providers.openai.model}  <-- WORKS!")
+
+print("\n=== Case 3: Legacy configuration migration guidance ===")
+for key in ("provider", "agent"):
+    try:
+        OpenMinionConfig.from_dict({key: {"provider": "openai"}})
+    except Exception as exc:
+        if type(exc).__name__ != "ConfigError":
+            raise
+        print(f"{key} -> {exc}")
+    else:
+        print(f"{key} accepted by this SDK version")

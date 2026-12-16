@@ -6,6 +6,7 @@ During end-to-end integration and live model testing on `openminion==0.1.27` (Wi
 
 ## Finding #1 (Bug): Contradictory Legacy Config Error Message
 - **File**: `openminion/base/config/parser/payload.py` (lines 60–66 vs. lines 86–90)
+- **Local check** — Run `python repro_sdk_finding.py` and inspect Case 3.
 - **Steps to reproduce**:
   1. Pass a legacy `"provider": {...}` block to `OpenMinionConfig.from_dict(...)`.
   2. Line 86 raises:

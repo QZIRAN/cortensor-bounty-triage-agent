@@ -4,11 +4,36 @@ A local-first, inspectable AI agent built with **OpenMinion 0.1 Python SDK** (`o
 
 It inspects public GitHub issues/bounties, evaluates competition level (e.g. comment count), and outputs a structured `TriageReport` JSON verdict (`GO` / `SKIP` / `NEEDS_INFO`) so builders can focus on high-ROI tasks.
 
+## Evaluate the two recorded runs
+
+| Issue | Comments | Signals | Model verdict |
+|---|---:|---:|---|
+| [markdown-oxide #274](https://github.com/Feel-ix-343/markdown-oxide/issues/274) | 27 | 16 | SKIP |
+| [markdown-oxide #541](https://github.com/Feel-ix-343/markdown-oxide/issues/541) | 0 | 0 | GO |
+
+[Recorded responses](examples/real-model-transcript.md) · [SDK coverage](BUILDING_BLOCKS_TESTED.md) · [Findings and proposed fix](WHAT_WE_LEARNED.md)
+
+These snapshots reflect the recording date. Live results can change. The video shows the original three tests. The current suite adds configuration, parsing, pagination and decision checks.
+
+A contributor can use the same workflow on an OpenMinion or Cortensor issue before starting a PR. A signal is a comment containing an attempt, claim or PR/bot marker. One person can post several signals. The tool does not verify a payout, assignment or ownership.
+
+| Rule | Competition | Open issue |
+|---|---|---|
+| At least 3 signals or more than 8 comments | HIGH | SKIP |
+| Otherwise, 3 to 8 comments | MEDIUM | NEEDS_INFO |
+| Otherwise, 0 to 2 comments | LOW | GO |
+
+Closed issues always return SKIP. GO means low visible competition. Confirm ownership and terms with the maintainer.
+
 ## Setup & Run
+
+Tested with Python 3.12 and OpenMinion 0.1.27. Run from the project directory in a virtual environment. Tests and configuration reproduction require no API key after installation.
+
 
 ```bash
 pip install -r requirements.txt
 python -m pytest -v
+python repro_sdk_finding.py
 ```
 
 To run against a live OpenAI-compatible or Cortensor Portal endpoint:
@@ -19,18 +44,30 @@ export OPENMINION_API_KEY="your-api-key"
 export OPENMINION_MODEL="gpt-4o-mini"
 
 # CLI mode
-python agent.py --repo openminion/openminion --issue 1
+python agent.py --repo Feel-ix-343/markdown-oxide --issue 274 --details
 
 # Local Web Dashboard mode
 python web.py
 # Open http://127.0.0.1:8765
 ```
 
+On Windows PowerShell set the same environment variables with $env:OPENMINION_MODEL, $env:OPENMINION_BASE_URL and $env:OPENMINION_API_KEY. Start the dashboard from that shell. Model calls may incur charges. The dashboard listens on localhost. A GitHub error or incomplete comment page stops the run.
+
+## How to inspect a verdict
+
+The application fetches public metadata and paginated comments directly. It supplies the issue title and counts to OpenMinion with the Agent instructions. The model returns a JSON report. The host checks the schema, repository and issue number, retries an invalid reply once, then compares the verdict with independent rules.
+
+- **verified** means the model report matches the rules. It does not certify GitHub facts or bounty eligibility.
+- **conflict** retains the model report and displays the expected rule result for review.
+- **fallback** labels a rule estimate after two unsuccessful parses or mismatched issue identities.
+
+Use the CLI flag --details to inspect the source, reply excerpt and verification. A conflict or fallback prints the details and exits with code 2. The web dashboard flags both in amber.
+
 ## OpenMinion 0.1 Building Blocks Tested
 - `OpenMinionConfig.from_dict(...)`: Configured an `openai` provider with workspace isolation and custom OpenAI-compatible/Cortensor endpoints.
 - `APIRuntime.from_config(config=..., home_root=..., data_root=...)` + `runtime.run_turn(payload=...)`: Managed the agent turn lifecycle with explicit `runtime.close()`.
 - `Agent(..., tools=[fetch_github_issue], output_type=TriageReport)`: Defined structured Pydantic output contracts.
-- `@tool(min_scope="READ_ONLY", idempotent=True)`: Gated external GitHub API reads under `READ_ONLY` scope.
+- `@tool(min_scope="READ_ONLY", idempotent=True)`: Declares a read-only tool. The host invokes it directly before the model turn.
 
 ## What We Learned (Reproducible SDK Findings)
 - **What worked well**: `OpenMinionConfig.from_dict`, `APIRuntime.from_config`, `@tool(min_scope="READ_ONLY", idempotent=True)`, SQLite session/memory migrations, and Pydantic `TriageReport` ran end-to-end against live OpenAI-compatible model endpoints (`HTTP 200 OK`).

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 import subprocess
 import sys
 import threading
@@ -174,6 +175,7 @@ HTML_PAGE = """<!DOCTYPE html>
       color: #e2e8f0;
     }
     .live-bar.running { border-color: var(--accent); color: #7dd3fc; }
+    .live-bar.error, .step.error { border-color:#a16207; color:#fcd34d; }
     .live-bar.done { border-color: rgba(34, 197, 94, 0.6); color: #86efac; }
 
     .console-box {
@@ -326,12 +328,12 @@ HTML_PAGE = """<!DOCTYPE html>
         <input id="issue" type="number" value="274" />
 
         <div class="presets">
-          <button id="presetContested" class="preset-btn" onclick="setPreset('Feel-ix-343/markdown-oxide', 274)">#274 Contested (SKIP)</button>
-          <button id="presetGo" class="preset-btn" onclick="setPreset('Feel-ix-343/markdown-oxide', 541)">#541 Uncontested (GO)</button>
+          <button id="presetContested" class="preset-btn" onclick="setPreset('Feel-ix-343/markdown-oxide', 274)">#274 Example A</button>
+          <button id="presetGo" class="preset-btn" onclick="setPreset('Feel-ix-343/markdown-oxide', 541)">#541 Example B</button>
         </div>
 
         <button id="runBtn" class="primary-btn" onclick="runTriage()">Run Live OpenMinion Triage Agent</button>
-        <button id="testBtn" class="secondary-btn" onclick="runTests()">Run Local Pytest Suite (3 Unit Tests)</button>
+        <button id="testBtn" class="secondary-btn" onclick="runTests()">Run Local Pytest Suite</button>
         <button id="reproBtn" class="secondary-btn" onclick="runRepro()">Run Live SDK Bug Repro (repro_sdk_finding.py)</button>
 
         <div class="pipeline">
@@ -393,7 +395,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <div class="bottom-grid">
       <div class="card">
-        <h2>3. Live OpenMinion 0.1.27 SDK Bug Repro &amp; Feedback (25% Rubric)</h2>
+        <h2>3. Live OpenMinion 0.1.27 SDK Findings &amp; Reproduction</h2>
         <div class="finding-list" style="margin-bottom: 12px;">
           <strong>Finding #1 (Silent Model Drop):</strong> Setting <code>model</code> under <code>agents.default</code> in <code>OpenMinionConfig.from_dict()</code> is silently ignored and falls back to <code>providers.openai.model = "gpt-4.1-mini"</code>. Workaround: set <code>providers.openai.model</code>.<br/>
           <strong>Finding #2 (Onboarding &amp; Ergonomics):</strong> <code>APIRuntime.from_config()</code> requires keyword-only <code>config=</code>, <code>home_root=</code>, <code>data_root=</code>, does not implement <code>async with</code>, and uses <code>run_turn(payload=...)</code>.
@@ -406,10 +408,11 @@ from openminion import OpenMinionConfig
       <div class="card">
         <h2>4. Cortensor Builder Workflow &amp; Reproducibility</h2>
         <div class="finding-list" style="margin-bottom: 12px;">
-          Built for <strong>Cortensor Mainnet Full Alpha</strong> builders: switch between Cortensor Router/Portal, Gemma4, local Ollama, or any OpenAI-compatible endpoint via 3 env vars with zero code edits. Enforces <code>@tool(min_scope="READ_ONLY")</code> and full SQLite session persistence.
+          Built for <strong>Cortensor Mainnet Full Alpha</strong> builders: switch between Cortensor Router/Portal, Gemma4, local Ollama, or any OpenAI-compatible endpoint via 3 env vars with zero code edits. The application reads public GitHub data with GET requests and passes a snapshot to OpenMinion.
         </div>
-        <pre># Reproduce locally in 3 commands (Zero GPU required)
+        <pre># Reproduce locally (Zero GPU required)
 git clone https://github.com/QZIRAN/cortensor-bounty-triage-agent
+cd cortensor-bounty-triage-agent
 pip install -r requirements.txt
 python -m pytest -v
 
@@ -466,12 +469,14 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
           body: JSON.stringify({ repo, issue })
         });
         const startData = await startRes.json();
+        if (!startRes.ok || !startData.job_id) throw new Error(startData.error || 'Could not start triage');
         const jobId = startData.job_id;
 
         while (true) {
           await new Promise(r => setTimeout(r, 300));
           const pollRes = await fetch('/api/triage/status/' + jobId);
           const job = await pollRes.json();
+          if (!pollRes.ok) throw new Error(job.error || 'Job unavailable');
           const logs = job.logs || [];
           consoleBox.textContent = logs.join('\\n');
           consoleBox.scrollTop = consoleBox.scrollHeight;
@@ -482,22 +487,27 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
 
           if (job.status === 'done') {
             clearInterval(timerInterval);
-            liveBar.className = 'live-bar done';
-            liveText.textContent = `COMPLETED: Verified verdict (${job.result.report.verdict}) in ${job.result.runtime.elapsed_seconds}s`;
+            liveBar.className = job.result.verification.status === 'verified' ? 'live-bar done' : 'live-bar error';
+            liveText.textContent = `COMPLETED: ${job.result.verification.status.toUpperCase()} (${job.result.report.verdict}) in ${job.result.runtime.elapsed_seconds}s`;
             liveTimer.textContent = job.result.runtime.elapsed_seconds + 's';
             setStep('step1', 'done');
             setStep('step2', 'done');
             setStep('step3', 'done');
-            setStep('step4', 'done');
+            setStep('step4', job.result.verification.status === 'verified' ? 'done' : 'error');
             renderResult(job.result);
             break;
           } else if (job.status === 'error') {
             clearInterval(timerInterval);
+            liveBar.className = 'live-bar error';
             liveText.textContent = 'ERROR: ' + job.error;
             consoleBox.textContent += '\\nERROR: ' + job.error;
             break;
           }
         }
+      } catch (error) {
+        clearInterval(timerInterval);
+        liveBar.className = 'live-bar error';
+        liveText.textContent = 'ERROR: ' + error.message;
       } finally {
         btn.disabled = false;
         btn.textContent = 'Run Live OpenMinion Triage Agent';
@@ -508,18 +518,23 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
       const report = data.report;
       const issueData = data.issue;
       const ver = data.verification;
-      const source = data.verdict_source || 'LLM';
-
-      document.getElementById('verifyBanner').textContent =
-        `✓ RULE-CONSISTENCY CHECK PASSED | Source: ${source} | state=${ver.rule_state.toUpperCase()}, comments=${ver.rule_comments}, competition signals=${ver.rule_competition_signals} → ${report.verdict} (${report.competition_level})`;
+      const source = data.verdict_source || 'Unknown';
+      const ok = ver.status === 'verified';
+      const banner = document.getElementById('verifyBanner');
+      const message = ok ? 'Model and rules agree' : ver.status === 'fallback'
+        ? 'Rule estimate only. No valid model report for this issue.'
+        : `Review required. Rules predict ${ver.expected_verdict} (${ver.expected_competition}).`;
+      banner.textContent = message + '  |  ' + source;
+      banner.style.cssText = ok ? '' : 'color:#fcd34d;background:#352813;border-color:#a16207';
+      document.getElementById('metaSource').style.color = ok ? '#4ade80' : '#fcd34d';
 
       document.getElementById('issueTitle').textContent = issueData.title || (report.repo + ' #' + report.issue_number);
       document.getElementById('issueSubtitle').textContent =
         `${report.repo} #${report.issue_number} • Model: ${data.runtime.model} • SDK: ${data.runtime.sdk}`;
 
       const pill = document.getElementById('verdictPill');
-      pill.textContent = 'VERDICT: ' + report.verdict;
-      pill.className = 'verdict-pill verdict-' + report.verdict;
+      pill.textContent = (ok ? 'VERDICT: ' : 'REVIEW: ') + report.verdict;
+      pill.className = 'verdict-pill verdict-' + (ok ? report.verdict : 'NEEDS_INFO');
 
       document.getElementById('metaState').textContent = (issueData.state || 'unknown').toUpperCase();
       document.getElementById('metaComments').textContent = String(issueData.comments ?? 0);
@@ -528,9 +543,11 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
       document.getElementById('metaTime').textContent = data.runtime.elapsed_seconds + 's';
       document.getElementById('summaryBox').textContent = report.summary;
 
-      const actionText = report.verdict === 'SKIP'
-        ? `Why HIGH competition -> SKIP: Detected ${ver.rule_competition_signals} competition signals (/attempt, /claim, or PR bots) across ${ver.rule_comments} comments. Recommended Action: Skip this heavily contested issue and route contributor to an uncontested bounty.`
-        : `Why LOW competition -> GO: Issue is OPEN with only ${ver.rule_comments} comment(s) and ${ver.rule_competition_signals} competing signals. Recommended Action: Safe for a developer to claim and begin implementation immediately.`;
+      const actionText = !ok ? 'Review the evidence and rerun before acting.'
+        : ver.rule_state === 'closed' ? 'This issue is closed. Find an open issue.'
+        : report.verdict === 'SKIP' ? 'High competition. Consider another open issue.'
+        : report.verdict === 'NEEDS_INFO' ? 'Check the discussion and ask the maintainer about ownership.'
+        : 'Low visible competition. Verify assignment, linked PRs and bounty terms before starting.';
       document.getElementById('actionBox').textContent = actionText;
 
       const tbody = document.getElementById('evidenceBody');
@@ -580,7 +597,7 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
         document.getElementById('pytestPanel').classList.remove('hidden');
       } finally {
         btn.disabled = false;
-        btn.textContent = 'Run Local Pytest Suite (3/3 Unit Tests)';
+        btn.textContent = 'Run Local Pytest Suite';
       }
     }
   </script>
@@ -628,20 +645,24 @@ class TriageHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
         elif path == "/api/pytest":
             proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-v", "--tb=short"],
+                [sys.executable, "-X", "utf8", "-m", "pytest", "-v", "--tb=short"],
+                cwd=Path(__file__).resolve().parent,
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=30,
             )
             cleaned = (proc.stdout + proc.stderr).replace(
-                r"C:\Users\Administrator\.gemini\antigravity\scratch\cortensor-agent",
+                str(Path(__file__).resolve().parent),
                 "<workspace>/cortensor-agent",
             )
             self._send_json({"returncode": proc.returncode, "output": cleaned})
         elif path == "/api/repro":
             proc = subprocess.run(
-                [sys.executable, "repro_sdk_finding.py"],
+                [sys.executable, "-X", "utf8", "repro_sdk_finding.py"],
+                cwd=Path(__file__).resolve().parent,
                 capture_output=True,
+                encoding="utf-8",
                 text=True,
                 timeout=15,
             )
