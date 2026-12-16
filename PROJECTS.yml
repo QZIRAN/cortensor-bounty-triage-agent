@@ -1,0 +1,13 @@
+name: cortensor-bounty-triage-agent
+version: 0.1.0
+category: apps
+license: MIT
+sdk: openminion==0.1.27
+repository: https://github.com/QZIRAN/cortensor-bounty-triage-agent
+hackathon: Cortensor Hackathon #5
+summary: Local-first GitHub bounty & issue competition triage agent with READ_ONLY tool scoping, Pydantic verdicts, and reproducible OpenMinion 0.1.27 SDK findings.
+entrypoint:
+  cli: "python agent.py --repo Feel-ix-343/markdown-oxide --issue 274"
+  web: "python web.py"
+  tests: "python -m pytest -v"
+  repro: "python repro_sdk_finding.py"
