@@ -236,11 +236,18 @@ async def run_triage_with_details(
             "summary (concise 1-2 sentence explanation)."
         )
         emit(f"[3/4] Running APIRuntime.run_turn() with model={config.providers.openai.model}...")
-        turn_result = runtime.run_turn(payload={"message": prompt})
-        if asyncio.iscoroutine(turn_result):
-            turn_result = await turn_result
-
-        parsed, matched_raw = _extract_json_verdict(turn_result)
+        parsed = None
+        matched_raw = ""
+        turn_result: object = {}
+        for attempt in range(2):
+            turn_result = runtime.run_turn(payload={"message": prompt})
+            if asyncio.iscoroutine(turn_result):
+                turn_result = await turn_result
+            parsed, matched_raw = _extract_json_verdict(turn_result)
+            if parsed is not None:
+                break
+            if attempt == 0:
+                emit("[3/4] Retrying OpenMinion turn for strict JSON output...")
         raw_llm_reply = matched_raw or _extract_raw_reply_text(turn_result)
         comments = int(issue_data.get("comments", 0))
         signals = int(issue_data.get("attempt_claim_count", 0))

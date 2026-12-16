@@ -135,12 +135,12 @@ def main() -> None:
     if out_mp4.exists():
         out_mp4.unlink()
 
-    # Burn crisp English subtitles + mux English narration audio
+    # Burn sleek, compact English subtitles at the bottom edge + mux English narration without cutting video
     srt_escaped = str(srt_path.resolve()).replace("\\", "/").replace(":", "\\:")
     vf = (
         f"subtitles='{srt_escaped}':force_style="
-        "'FontName=Segoe UI,FontSize=18,PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,BackColour=&H90000000,BorderStyle=4,Outline=1,MarginV=24'"
+        "'FontName=Segoe UI,FontSize=11,PrimaryColour=&H00FFFFFF,"
+        "OutlineColour=&H00000000,BackColour=&H99000000,BorderStyle=4,Outline=1,MarginV=10'"
     )
 
     cmd = [
@@ -155,7 +155,6 @@ def main() -> None:
         "-pix_fmt", "yuv420p",
         "-c:a", "aac",
         "-b:a", "192k",
-        "-shortest",
         "-movflags", "+faststart",
         str(out_mp4),
     ]
