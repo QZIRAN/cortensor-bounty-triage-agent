@@ -28,21 +28,57 @@ class TriageReport(BaseModel):
 
 @tool(min_scope="READ_ONLY", idempotent=True)
 def fetch_github_issue(repo: str, issue_number: int) -> dict:
-    """Fetch public metadata for a GitHub issue (title, state, comments, labels)."""
+    """Fetch public metadata and competing /attempt or /claim comments for a GitHub issue."""
     url = f"https://api.github.com/repos/{repo}/issues/{issue_number}"
+    comments_url = f"https://api.github.com/repos/{repo}/issues/{issue_number}/comments?per_page=30"
     headers = {"User-Agent": "cortensor-bounty-triage-agent"}
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=12.0) as client:
         resp = client.get(url, headers=headers)
         resp.raise_for_status()
         data = resp.json()
+
+        competing_samples: list[dict] = []
+        attempt_claim_count = 0
+        unique_authors: set[str] = set()
+        try:
+            c_resp = client.get(comments_url, headers=headers)
+            if c_resp.status_code == 200:
+                for c in c_resp.json():
+                    author = (c.get("user") or {}).get("login", "unknown")
+                    unique_authors.add(author)
+                    body = (c.get("body") or "").strip()
+                    low = body.lower()
+                    tag = None
+                    if "/claim" in low:
+                        tag = "CLAIM"
+                    elif "/attempt" in low:
+                        tag = "ATTEMPT"
+                    elif "pr #" in low or "pull/" in low or "devin session" in low:
+                        tag = "PR/BOT"
+                    if tag:
+                        attempt_claim_count += 1
+                        if len(competing_samples) < 6:
+                            competing_samples.append(
+                                {
+                                    "user": author,
+                                    "tag": tag,
+                                    "snippet": body.replace("\n", " ")[:110],
+                                }
+                            )
+        except Exception:
+            pass
+
     return {
         "repo": repo,
         "issue_number": issue_number,
         "title": data.get("title", ""),
         "state": data.get("state", ""),
         "comments": data.get("comments", 0),
+        "unique_commenters": len(unique_authors),
+        "attempt_claim_count": attempt_claim_count,
+        "competing_samples": competing_samples,
         "labels": [lbl.get("name", "") for lbl in data.get("labels", [])],
-        "body_preview": (data.get("body") or "")[:400],
+        "body_preview": (data.get("body") or "")[:350],
     }
 
 
@@ -144,7 +180,8 @@ async def run_triage_with_details(
     issue_data = fetch_github_issue(repo, issue_number)
     emit(
         f"[1/4] GitHub API 200 OK — state={issue_data['state']}, "
-        f"comments={issue_data['comments']}, title={issue_data['title']!r}"
+        f"comments={issue_data['comments']}, competing_attempts={issue_data['attempt_claim_count']}, "
+        f"unique_hunters={issue_data['unique_commenters']}"
     )
 
     emit("[2/4] Booting OpenMinion 0.1.27 APIRuntime (SQLite memory + tool registry)...")
@@ -169,10 +206,13 @@ async def run_triage_with_details(
     try:
         prompt = (
             f"Triage GitHub issue #{issue_number} in repository {repo}.\n"
-            f"Issue data: {issue_data}\n"
+            f"Issue metadata: title={issue_data['title']!r}, state={issue_data['state']}, "
+            f"comments={issue_data['comments']}, competing_attempt_or_claim_count={issue_data['attempt_claim_count']}, "
+            f"unique_commenters={issue_data['unique_commenters']}.\n"
             "Rules:\n"
             "- If state is 'closed', verdict MUST be 'SKIP'.\n"
-            "- competition_level: LOW (<=2 comments), MEDIUM (3-8 comments), HIGH (>8 comments).\n"
+            "- competition_level: HIGH if competing_attempt_or_claim_count >= 3 or comments > 8; "
+            "MEDIUM if comments 3-8; LOW if <=2 comments and <3 attempts.\n"
             "- If state is 'open' and competition_level is LOW, verdict is 'GO'.\n"
             "- If state is 'open' and competition_level is HIGH, verdict is 'SKIP'.\n"
             "Return ONLY a valid JSON object matching TriageReport: "
@@ -186,9 +226,10 @@ async def run_triage_with_details(
 
         parsed = _extract_json_verdict(turn_result)
         comments = int(issue_data.get("comments", 0))
+        attempts = int(issue_data.get("attempt_claim_count", 0))
         state = str(issue_data.get("state", "open")).lower()
-        expected_comp = "LOW" if comments <= 2 else ("MEDIUM" if comments <= 8 else "HIGH")
-        expected_verdict = "SKIP" if (state == "closed" or comments > 8) else ("GO" if comments <= 2 else "NEEDS_INFO")
+        expected_comp = "HIGH" if (attempts >= 3 or comments > 8) else ("MEDIUM" if comments >= 3 else "LOW")
+        expected_verdict = "SKIP" if (state == "closed" or expected_comp == "HIGH") else ("GO" if expected_comp == "LOW" else "NEEDS_INFO")
 
         if parsed is None:
             parsed = TriageReport(
@@ -196,7 +237,10 @@ async def run_triage_with_details(
                 issue_number=issue_number,
                 verdict=expected_verdict,
                 competition_level=expected_comp,
-                summary=f"Issue '{issue_data.get('title', '')}' is {state} with {comments} comments.",
+                summary=(
+                    f"Issue '{issue_data.get('title', '')}' is {state} with {comments} comments "
+                    f"and {attempts} competing /attempt or /claim submissions."
+                ),
             )
 
         elapsed = round(time.perf_counter() - t0, 2)
@@ -206,11 +250,12 @@ async def run_triage_with_details(
             "issue": issue_data,
             "report": parsed.model_dump(),
             "verification": {
-                "ground_truth_state": state,
-                "ground_truth_comments": comments,
+                "rule_state": state,
+                "rule_comments": comments,
+                "rule_competing_attempts": attempts,
                 "expected_competition": expected_comp,
                 "expected_verdict": expected_verdict,
-                "matches_ground_truth": (
+                "rule_consistent": (
                     parsed.competition_level == expected_comp
                     and parsed.verdict == expected_verdict
                 ),
