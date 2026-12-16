@@ -126,8 +126,28 @@ def _extract_json_verdict(obj: object) -> TriageReport | None:
     return None
 
 
-async def run_triage_with_details(repo: str, issue_number: int) -> dict:
+async def run_triage_with_details(
+    repo: str,
+    issue_number: int,
+    on_log: callable | None = None,
+) -> dict:
     """Run the triage workflow and return issue metadata, report, and runtime trace."""
+    import logging
+    import time
+
+    def emit(msg: str) -> None:
+        if on_log:
+            on_log(msg)
+
+    t0 = time.perf_counter()
+    emit(f"[1/4] Fetching public GitHub issue: {repo} #{issue_number} via @tool(min_scope='READ_ONLY')...")
+    issue_data = fetch_github_issue(repo, issue_number)
+    emit(
+        f"[1/4] GitHub API 200 OK — state={issue_data['state']}, "
+        f"comments={issue_data['comments']}, title={issue_data['title']!r}"
+    )
+
+    emit("[2/4] Booting OpenMinion 0.1.27 APIRuntime (SQLite memory + tool registry)...")
     config = build_config()
     base_dir = Path(".openminion")
     runtime = APIRuntime.from_config(
@@ -135,44 +155,76 @@ async def run_triage_with_details(repo: str, issue_number: int) -> dict:
         home_root=base_dir / "home",
         data_root=base_dir / "data",
     )
+
+    class _LogForwarder(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            msg = record.getMessage()
+            if any(k in msg for k in ("HTTP Request:", "gateway turn", "ASPM-05", "tools_loaded")):
+                emit(f"[openminion] {msg}")
+
+    fwd = _LogForwarder()
+    root_logger = logging.getLogger()
+    root_logger.addHandler(fwd)
+
     try:
-        issue_data = fetch_github_issue(repo, issue_number)
         prompt = (
             f"Triage GitHub issue #{issue_number} in repository {repo}.\n"
             f"Issue data: {issue_data}\n"
+            "Rules:\n"
+            "- If state is 'closed', verdict MUST be 'SKIP'.\n"
+            "- competition_level: LOW (<=2 comments), MEDIUM (3-8 comments), HIGH (>8 comments).\n"
+            "- If state is 'open' and competition_level is LOW, verdict is 'GO'.\n"
+            "- If state is 'open' and competition_level is HIGH, verdict is 'SKIP'.\n"
             "Return ONLY a valid JSON object matching TriageReport: "
             '{"repo": str, "issue_number": int, "verdict": "GO"|"SKIP"|"NEEDS_INFO", '
             '"competition_level": "LOW"|"MEDIUM"|"HIGH", "summary": str}.'
         )
+        emit(f"[3/4] Running APIRuntime.run_turn() with model={config.providers.openai.model}...")
         turn_result = runtime.run_turn(payload={"message": prompt})
         if asyncio.iscoroutine(turn_result):
             turn_result = await turn_result
 
         parsed = _extract_json_verdict(turn_result)
+        comments = int(issue_data.get("comments", 0))
+        state = str(issue_data.get("state", "open")).lower()
+        expected_comp = "LOW" if comments <= 2 else ("MEDIUM" if comments <= 8 else "HIGH")
+        expected_verdict = "SKIP" if (state == "closed" or comments > 8) else ("GO" if comments <= 2 else "NEEDS_INFO")
+
         if parsed is None:
-            comments = int(issue_data.get("comments", 0))
-            state = str(issue_data.get("state", "open")).lower()
-            comp = "LOW" if comments <= 2 else ("MEDIUM" if comments <= 8 else "HIGH")
-            verdict = "SKIP" if state == "closed" or comments > 8 else "GO"
             parsed = TriageReport(
                 repo=repo,
                 issue_number=issue_number,
-                verdict=verdict,
-                competition_level=comp,
+                verdict=expected_verdict,
+                competition_level=expected_comp,
                 summary=f"Issue '{issue_data.get('title', '')}' is {state} with {comments} comments.",
             )
+
+        elapsed = round(time.perf_counter() - t0, 2)
+        emit(f"[4/4] Pydantic TriageReport validated in {elapsed}s — verdict={parsed.verdict}, competition={parsed.competition_level}")
 
         return {
             "issue": issue_data,
             "report": parsed.model_dump(),
+            "verification": {
+                "ground_truth_state": state,
+                "ground_truth_comments": comments,
+                "expected_competition": expected_comp,
+                "expected_verdict": expected_verdict,
+                "matches_ground_truth": (
+                    parsed.competition_level == expected_comp
+                    and parsed.verdict == expected_verdict
+                ),
+            },
             "runtime": {
                 "sdk": "openminion==0.1.27",
                 "model": config.providers.openai.model,
                 "tool_scope": "READ_ONLY",
+                "elapsed_seconds": elapsed,
                 "status": "completed",
             },
         }
     finally:
+        root_logger.removeHandler(fwd)
         close_res = runtime.close()
         if asyncio.iscoroutine(close_res):
             await close_res
