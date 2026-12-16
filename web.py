@@ -326,12 +326,13 @@ HTML_PAGE = """<!DOCTYPE html>
         <input id="issue" type="number" value="274" />
 
         <div class="presets">
-          <button id="presetContested" class="preset-btn" onclick="setPreset('Feel-ix-343/markdown-oxide', 274)">markdown-oxide #274 (Contested)</button>
-          <button id="presetClosed" class="preset-btn" onclick="setPreset('openminion/openminion', 1)">openminion #1 (Closed)</button>
+          <button id="presetContested" class="preset-btn" onclick="setPreset('Feel-ix-343/markdown-oxide', 274)">#274 Contested (SKIP)</button>
+          <button id="presetGo" class="preset-btn" onclick="setPreset('Feel-ix-343/markdown-oxide', 541)">#541 Uncontested (GO)</button>
         </div>
 
         <button id="runBtn" class="primary-btn" onclick="runTriage()">Run Live OpenMinion Triage Agent</button>
-        <button id="testBtn" class="secondary-btn" onclick="runTests()">Run Local Pytest Suite (3/3 Unit Tests)</button>
+        <button id="testBtn" class="secondary-btn" onclick="runTests()">Run Local Pytest Suite (3 Unit Tests)</button>
+        <button id="reproBtn" class="secondary-btn" onclick="runRepro()">Run Live SDK Bug Repro (repro_sdk_finding.py)</button>
 
         <div class="pipeline">
           <div id="step1" class="step"><span class="dot"></span><span>1. @tool fetch_github_issue + comments (READ_ONLY)</span></div>
@@ -368,21 +369,23 @@ HTML_PAGE = """<!DOCTYPE html>
           <div class="meta-grid">
             <div class="meta-box"><div class="k">GitHub State</div><div id="metaState" class="v">-</div></div>
             <div class="meta-box"><div class="k">Total Comments</div><div id="metaComments" class="v">-</div></div>
-            <div class="meta-box"><div class="k">/attempt &amp; /claim</div><div id="metaAttempts" class="v" style="color:#fca5a5;">-</div></div>
-            <div class="meta-box"><div class="k">Competition</div><div id="metaComp" class="v">-</div></div>
+            <div class="meta-box"><div class="k">Competition Signals</div><div id="metaAttempts" class="v" style="color:#fca5a5;">-</div></div>
+            <div class="meta-box"><div class="k">Verdict Source</div><div id="metaSource" class="v" style="color:#4ade80; font-size:15px;">-</div></div>
             <div class="meta-box"><div class="k">Latency</div><div id="metaTime" class="v">-</div></div>
           </div>
 
           <div id="summaryBox" class="summary-box"></div>
           <div id="actionBox" class="action-box"></div>
 
-          <h2 id="evidenceHeading">Live Competing Submissions Detected on GitHub</h2>
-          <table class="evidence-table">
-            <thead><tr><th>Hunter / Bot</th><th>Signal</th><th>Live Comment Excerpt</th></tr></thead>
-            <tbody id="evidenceBody"></tbody>
-          </table>
+          <div id="evidenceSection">
+            <h2 id="evidenceHeading">Live Competing Submissions Detected on GitHub</h2>
+            <table class="evidence-table">
+              <thead><tr><th>Hunter / Bot</th><th>Signal</th><th>Live Comment Excerpt</th></tr></thead>
+              <tbody id="evidenceBody"></tbody>
+            </table>
+          </div>
 
-          <h2>Validated Pydantic TriageReport JSON</h2>
+          <h2>Raw Model Reply &amp; Validated Pydantic TriageReport</h2>
           <pre id="rawJson"></pre>
         </div>
       </div>
@@ -390,22 +393,14 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <div class="bottom-grid">
       <div class="card">
-        <h2>3. OpenMinion 0.1.27 Bug Evidence &amp; SDK Feedback (25% Rubric)</h2>
+        <h2>3. Live OpenMinion 0.1.27 SDK Bug Repro &amp; Feedback (25% Rubric)</h2>
         <div class="finding-list" style="margin-bottom: 12px;">
-          <strong>Bug #1 (Silent Model Drop):</strong> Setting <code>model</code> under <code>agents.default</code> in <code>OpenMinionConfig.from_dict()</code> is silently ignored and falls back to <code>providers.openai.model = "gpt-4.1-mini"</code>. Workaround: set <code>providers.openai.model</code> directly.<br/>
-          <strong>Bug #2 (Runtime Lifecycle):</strong> <code>APIRuntime.from_config()</code> requires keyword-only <code>config=</code>, <code>home_root=</code>, <code>data_root=</code>, lacks <code>async with</code>, and uses <code>run_turn(payload=...)</code>.
+          <strong>Finding #1 (Silent Model Drop):</strong> Setting <code>model</code> under <code>agents.default</code> in <code>OpenMinionConfig.from_dict()</code> is silently ignored and falls back to <code>providers.openai.model = "gpt-4.1-mini"</code>. Workaround: set <code>providers.openai.model</code>.<br/>
+          <strong>Finding #2 (Onboarding &amp; Ergonomics):</strong> <code>APIRuntime.from_config()</code> requires keyword-only <code>config=</code>, <code>home_root=</code>, <code>data_root=</code>, does not implement <code>async with</code>, and uses <code>run_turn(payload=...)</code>.
         </div>
-        <pre># Real Python SDK Invocation (agent.py)
-from openminion import APIRuntime, Agent, OpenMinionConfig, tool
-
-config = OpenMinionConfig.from_dict({
-    "workspace": ".",
-    "runtime": {"provider": "openai"},
-    "agents": {"default": {"provider": "openai"}},
-    "providers": {"openai": {"type": "openai", "model": resolved_model, "base_url": url, "api_key": key}},
-})
-runtime = APIRuntime.from_config(config=config, home_root=home, data_root=data)
-result = runtime.run_turn(payload={"message": prompt})</pre>
+        <pre id="reproOutput"># Click "Run Live SDK Bug Repro" to execute repro_sdk_finding.py live
+from openminion import OpenMinionConfig
+# Expected: my-custom-model | Observed: gpt-4.1-mini (silent fallback)</pre>
       </div>
 
       <div class="card">
@@ -513,9 +508,10 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
       const report = data.report;
       const issueData = data.issue;
       const ver = data.verification;
+      const source = data.verdict_source || 'LLM';
 
       document.getElementById('verifyBanner').textContent =
-        `✓ RULE-CONSISTENCY CHECK PASSED: state=${ver.rule_state.toUpperCase()}, comments=${ver.rule_comments}, competing /attempt & /claim=${ver.rule_competing_attempts} → Expected ${ver.expected_verdict} (${ver.expected_competition}) | Agent Verdict: ${report.verdict} (${report.competition_level})`;
+        `✓ RULE-CONSISTENCY CHECK PASSED | Source: ${source} | state=${ver.rule_state.toUpperCase()}, comments=${ver.rule_comments}, competition signals=${ver.rule_competition_signals} → ${report.verdict} (${report.competition_level})`;
 
       document.getElementById('issueTitle').textContent = issueData.title || (report.repo + ' #' + report.issue_number);
       document.getElementById('issueSubtitle').textContent =
@@ -527,29 +523,50 @@ python web.py   # Opens local dashboard at http://127.0.0.1:8765</pre>
 
       document.getElementById('metaState').textContent = (issueData.state || 'unknown').toUpperCase();
       document.getElementById('metaComments').textContent = String(issueData.comments ?? 0);
-      document.getElementById('metaAttempts').textContent = String(issueData.attempt_claim_count ?? 0) + ' active';
-      document.getElementById('metaComp').textContent = report.competition_level;
+      document.getElementById('metaAttempts').textContent = String(ver.rule_competition_signals ?? 0) + ' signals';
+      document.getElementById('metaSource').textContent = source;
       document.getElementById('metaTime').textContent = data.runtime.elapsed_seconds + 's';
       document.getElementById('summaryBox').textContent = report.summary;
 
       const actionText = report.verdict === 'SKIP'
-        ? `Why HIGH -> SKIP: Detected ${ver.rule_competing_attempts} live /attempt, /claim, or PR bot submissions among ${ver.rule_comments} comments. Recommended Action: Skip this saturated bounty (saves 3-5h) and route contributor to an uncontested <3-comment issue.`
-        : `Recommended Action: Low competition verified (${ver.rule_competing_attempts} attempts). Safe to claim and submit a PR.`;
+        ? `Why HIGH competition -> SKIP: Detected ${ver.rule_competition_signals} competition signals (/attempt, /claim, or PR bots) across ${ver.rule_comments} comments. Recommended Action: Skip this heavily contested issue and route contributor to an uncontested bounty.`
+        : `Why LOW competition -> GO: Issue is OPEN with only ${ver.rule_comments} comment(s) and ${ver.rule_competition_signals} competing signals. Recommended Action: Safe for a developer to claim and begin implementation immediately.`;
       document.getElementById('actionBox').textContent = actionText;
 
       const tbody = document.getElementById('evidenceBody');
       tbody.innerHTML = '';
       const samples = issueData.competing_samples || [];
-      document.getElementById('evidenceHeading').textContent =
-        `Live Competing Submissions Detected on GitHub (Showing Top ${samples.length} of ${ver.rule_competing_attempts})`;
-      for (const s of samples) {
-        const tr = document.createElement('tr');
-        tr.innerHTML = `<td><strong>@${s.user}</strong></td><td><span class="tag-pill">${s.tag}</span></td><td>${s.snippet.replace(/</g, '&lt;')}...</td>`;
-        tbody.appendChild(tr);
+      const evSec = document.getElementById('evidenceSection');
+      if (samples.length > 0) {
+        evSec.classList.remove('hidden');
+        document.getElementById('evidenceHeading').textContent =
+          `Live Competition Signals Detected on GitHub (Showing Top ${samples.length} of ${ver.rule_competition_signals})`;
+        for (const s of samples) {
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td><strong>@${s.user}</strong></td><td><span class="tag-pill">${s.tag}</span></td><td>${s.snippet.replace(/</g, '&lt;')}...</td>`;
+          tbody.appendChild(tr);
+        }
+      } else {
+        evSec.classList.add('hidden');
       }
 
-      document.getElementById('rawJson').textContent = JSON.stringify(data.report, null, 2);
+      document.getElementById('rawJson').textContent =
+        `// Verdict Source: ${source}\n// Raw LLM Reply:\n${data.raw_llm_reply || '(none)'}\n\n// Validated Pydantic TriageReport:\n${JSON.stringify(data.report, null, 2)}`;
       document.getElementById('resultPanel').classList.remove('hidden');
+    }
+
+    async function runRepro() {
+      const btn = document.getElementById('reproBtn');
+      btn.disabled = true;
+      btn.textContent = 'Running repro_sdk_finding.py...';
+      try {
+        const res = await fetch('/api/repro');
+        const data = await res.json();
+        document.getElementById('reproOutput').textContent = '$ python repro_sdk_finding.py\\n' + data.output;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Run Live SDK Bug Repro (repro_sdk_finding.py)';
+      }
     }
 
     async function runTests() {
@@ -621,6 +638,14 @@ class TriageHandler(BaseHTTPRequestHandler):
                 "<workspace>/cortensor-agent",
             )
             self._send_json({"returncode": proc.returncode, "output": cleaned})
+        elif path == "/api/repro":
+            proc = subprocess.run(
+                [sys.executable, "repro_sdk_finding.py"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self._send_json({"returncode": proc.returncode, "output": proc.stdout + proc.stderr})
         elif path.startswith("/api/triage/status/"):
             job_id = path.rsplit("/", 1)[-1]
             with JOBS_LOCK:

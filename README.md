@@ -27,13 +27,19 @@ python web.py
 ```
 
 ## OpenMinion 0.1 Building Blocks Tested
-- `OpenMinionConfig.from_dict(...)`: Configured an `openai_compatible` provider with workspace isolation.
-- `APIRuntime.from_config(config)`: Managed the async agent lifecycle cleanly via `async with`.
-- `Agent(..., tools=[fetch_github_issue], output_type=TriageReport)`: Enforced structured Pydantic output.
+- `OpenMinionConfig.from_dict(...)`: Configured an `openai` provider with workspace isolation and custom OpenAI-compatible/Cortensor endpoints.
+- `APIRuntime.from_config(config=..., home_root=..., data_root=...)` + `runtime.run_turn(payload=...)`: Managed the agent turn lifecycle with explicit `runtime.close()`.
+- `Agent(..., tools=[fetch_github_issue], output_type=TriageReport)`: Defined structured Pydantic output contracts.
 - `@tool(min_scope="READ_ONLY", idempotent=True)`: Gated external GitHub API reads under `READ_ONLY` scope.
 
-## What We Learned
-- **What worked well**: `OpenMinionConfig.from_dict`, `APIRuntime.from_config`, `@tool(min_scope="READ_ONLY", idempotent=True)`, and Pydantic `TriageReport` ran end-to-end against a live OpenAI-compatible model endpoint (`HTTP 200 OK` + full SQLite session/memory lifecycle).
-- **Real bugs / rough edges found in `openminion==0.1.27`**:
-  1. **Silent model override drop**: Putting `model` under `runtime` or `agents.default` in `OpenMinionConfig.from_dict(...)` is silently ignored—the runtime falls back to the default `providers.openai.model = "gpt-4.1-mini"`. `model` must be placed inside `providers.openai.model`. Raising a validation warning on unknown keys under `agents.<id>` would save significant debugging time.
-  2. **API surface mismatch**: `APIRuntime.from_config` requires keyword-only arguments (`config=`, `home_root=`, `data_root=`), does not support `async with`, and exposes `run_turn(payload=...)` rather than `run(...)`. Adding a minimal Python SDK quickstart snippet in the PyPI package README would make onboarding much smoother.
+## What We Learned (Reproducible SDK Findings)
+- **What worked well**: `OpenMinionConfig.from_dict`, `APIRuntime.from_config`, `@tool(min_scope="READ_ONLY", idempotent=True)`, SQLite session/memory migrations, and Pydantic `TriageReport` ran end-to-end against live OpenAI-compatible model endpoints (`HTTP 200 OK`).
+- **Finding #1 — Silent Model Override Drop (`repro_sdk_finding.py`)**:
+  - **Reproduce**: Run `python repro_sdk_finding.py`.
+  - **Expected**: Setting `model` under `agents.default` in `OpenMinionConfig.from_dict(...)` overrides the active model.
+  - **Observed**: It is silently ignored and falls back to `providers.openai.model = "gpt-4.1-mini"`.
+  - **Workaround**: Place `model` directly under `providers.openai.model`.
+  - **Suggested improvement**: Emit a `ConfigValidationError` or warning on unrecognized keys under `agents.<id>`.
+- **Finding #2 — SDK Ergonomics & Onboarding Documentation Gap**:
+  - **Observed**: `APIRuntime.from_config` requires keyword-only arguments (`config=`, `home_root=`, `data_root=`), does not implement `async with`, and exposes `run_turn(payload=...)` rather than `run(...)`, while minimal Python SDK examples are absent from the PyPI wheel metadata.
+  - **Suggested improvement**: Add a 15-line Python SDK quickstart snippet in the PyPI README and optionally support `async with APIRuntime.from_config(...)`.

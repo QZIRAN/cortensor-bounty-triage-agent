@@ -133,33 +133,51 @@ def create_triage_agent() -> Agent:
     )
 
 
-def _extract_json_verdict(obj: object) -> TriageReport | None:
-    """Recursively search OpenMinion turn_result for a JSON TriageReport."""
+def _extract_json_verdict(obj: object) -> tuple[TriageReport | None, str]:
+    """Recursively search OpenMinion turn_result for a JSON TriageReport and return (report, raw_str)."""
     import json
     import re
 
     if isinstance(obj, str):
-        # Try direct JSON or first {...} block containing "verdict"
         for candidate in [obj.strip(), *re.findall(r"\{[^{}]*\"verdict\"[^{}]*\}", obj, re.DOTALL)]:
             if candidate.startswith("{"):
                 try:
-                    return TriageReport.model_validate_json(candidate)
+                    return TriageReport.model_validate_json(candidate), candidate
                 except Exception:
                     try:
-                        return TriageReport.model_validate(json.loads(candidate))
+                        return TriageReport.model_validate(json.loads(candidate)), candidate
                     except Exception:
                         pass
     elif isinstance(obj, dict):
         for val in obj.values():
-            found = _extract_json_verdict(val)
+            found, raw = _extract_json_verdict(val)
             if found is not None:
-                return found
+                return found, raw
     elif isinstance(obj, list):
         for item in obj:
-            found = _extract_json_verdict(item)
+            found, raw = _extract_json_verdict(item)
             if found is not None:
+                return found, raw
+    return None, ""
+
+
+def _extract_raw_reply_text(obj: object) -> str:
+    """Extract the assistant text reply from OpenMinion turn_result."""
+    if isinstance(obj, dict):
+        for key in ("reply", "response", "assistant_text", "output", "text", "content"):
+            val = obj.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        for val in obj.values():
+            found = _extract_raw_reply_text(val)
+            if found:
                 return found
-    return None
+    elif isinstance(obj, list):
+        for item in reversed(obj):
+            found = _extract_raw_reply_text(item)
+            if found:
+                return found
+    return ""
 
 
 async def run_triage_with_details(
@@ -180,8 +198,8 @@ async def run_triage_with_details(
     issue_data = fetch_github_issue(repo, issue_number)
     emit(
         f"[1/4] GitHub API 200 OK — state={issue_data['state']}, "
-        f"comments={issue_data['comments']}, competing_attempts={issue_data['attempt_claim_count']}, "
-        f"unique_hunters={issue_data['unique_commenters']}"
+        f"comments={issue_data['comments']}, competition_signals={issue_data['attempt_claim_count']}, "
+        f"unique_commenters={issue_data['unique_commenters']}"
     )
 
     emit("[2/4] Booting OpenMinion 0.1.27 APIRuntime (SQLite memory + tool registry)...")
@@ -205,54 +223,61 @@ async def run_triage_with_details(
 
     try:
         prompt = (
-            f"Triage GitHub issue #{issue_number} in repository {repo}.\n"
-            f"Issue metadata: title={issue_data['title']!r}, state={issue_data['state']}, "
-            f"comments={issue_data['comments']}, competing_attempt_or_claim_count={issue_data['attempt_claim_count']}, "
-            f"unique_commenters={issue_data['unique_commenters']}.\n"
-            "Rules:\n"
-            "- If state is 'closed', verdict MUST be 'SKIP'.\n"
-            "- competition_level: HIGH if competing_attempt_or_claim_count >= 3 or comments > 8; "
-            "MEDIUM if comments 3-8; LOW if <=2 comments and <3 attempts.\n"
-            "- If state is 'open' and competition_level is LOW, verdict is 'GO'.\n"
-            "- If state is 'open' and competition_level is HIGH, verdict is 'SKIP'.\n"
-            "Return ONLY a valid JSON object matching TriageReport: "
-            '{"repo": str, "issue_number": int, "verdict": "GO"|"SKIP"|"NEEDS_INFO", '
-            '"competition_level": "LOW"|"MEDIUM"|"HIGH", "summary": str}.'
+            f"Analyze this GitHub issue and reply with ONLY a JSON object (no markdown fences).\n"
+            f"Repository: {repo}\n"
+            f"Issue Number: {issue_number}\n"
+            f"Title: {issue_data['title']}\n"
+            f"State: {issue_data['state']}\n"
+            f"Total Comments: {issue_data['comments']}\n"
+            f"Competition Signals (/attempt, /claim, PR bots): {issue_data['attempt_claim_count']}\n"
+            "Output JSON keys: repo (str), issue_number (int), "
+            'verdict ("GO" if open and low competition, "SKIP" if closed or high competition, else "NEEDS_INFO"), '
+            'competition_level ("HIGH" if signals>=3 or comments>8, "MEDIUM" if comments>=3, else "LOW"), '
+            "summary (concise 1-2 sentence explanation)."
         )
         emit(f"[3/4] Running APIRuntime.run_turn() with model={config.providers.openai.model}...")
         turn_result = runtime.run_turn(payload={"message": prompt})
         if asyncio.iscoroutine(turn_result):
             turn_result = await turn_result
 
-        parsed = _extract_json_verdict(turn_result)
+        parsed, matched_raw = _extract_json_verdict(turn_result)
+        raw_llm_reply = matched_raw or _extract_raw_reply_text(turn_result)
         comments = int(issue_data.get("comments", 0))
-        attempts = int(issue_data.get("attempt_claim_count", 0))
+        signals = int(issue_data.get("attempt_claim_count", 0))
         state = str(issue_data.get("state", "open")).lower()
-        expected_comp = "HIGH" if (attempts >= 3 or comments > 8) else ("MEDIUM" if comments >= 3 else "LOW")
+        expected_comp = "HIGH" if (signals >= 3 or comments > 8) else ("MEDIUM" if comments >= 3 else "LOW")
         expected_verdict = "SKIP" if (state == "closed" or expected_comp == "HIGH") else ("GO" if expected_comp == "LOW" else "NEEDS_INFO")
 
-        if parsed is None:
+        if parsed is not None:
+            verdict_source = "LLM (Parsed JSON)"
+        else:
+            verdict_source = "RULE_FALLBACK (LLM JSON parse failed)"
             parsed = TriageReport(
                 repo=repo,
                 issue_number=issue_number,
                 verdict=expected_verdict,
                 competition_level=expected_comp,
                 summary=(
-                    f"Issue '{issue_data.get('title', '')}' is {state} with {comments} comments "
-                    f"and {attempts} competing /attempt or /claim submissions."
+                    f"Fallback summary: Issue '{issue_data.get('title', '')}' is {state} "
+                    f"with {comments} comments and {signals} competition signals."
                 ),
             )
 
         elapsed = round(time.perf_counter() - t0, 2)
-        emit(f"[4/4] Pydantic TriageReport validated in {elapsed}s — verdict={parsed.verdict}, competition={parsed.competition_level}")
+        emit(
+            f"[4/4] Completed in {elapsed}s — source={verdict_source}, "
+            f"verdict={parsed.verdict}, competition={parsed.competition_level}"
+        )
 
         return {
             "issue": issue_data,
             "report": parsed.model_dump(),
+            "verdict_source": verdict_source,
+            "raw_llm_reply": raw_llm_reply[:500] if raw_llm_reply else "(no raw text captured)",
             "verification": {
                 "rule_state": state,
                 "rule_comments": comments,
-                "rule_competing_attempts": attempts,
+                "rule_competition_signals": signals,
                 "expected_competition": expected_comp,
                 "expected_verdict": expected_verdict,
                 "rule_consistent": (
