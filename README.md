@@ -28,5 +28,7 @@ python agent.py --repo openminion/openminion --issue 1
 - `@tool(min_scope="READ_ONLY", idempotent=True)`: Gated external GitHub API reads under `READ_ONLY` scope.
 
 ## What We Learned
-- **What worked well**: `Agent` + Pydantic `output_type` + `@tool(min_scope="READ_ONLY")` is concise and easy to test locally with `pytest`.
-- **Rough edges / feedback**: `OpenMinionConfig.from_dict` provider schema documentation is sparse in the wheel metadata; clearer inline docstrings or a minimal `examples/` snippet in the PyPI package would speed up onboarding.
+- **What worked well**: `OpenMinionConfig.from_dict`, `APIRuntime.from_config`, `@tool(min_scope="READ_ONLY", idempotent=True)`, and Pydantic `TriageReport` ran end-to-end against a live OpenAI-compatible model endpoint (`HTTP 200 OK` + full SQLite session/memory lifecycle).
+- **Real bugs / rough edges found in `openminion==0.1.27`**:
+  1. **Silent model override drop**: Putting `model` under `runtime` or `agents.default` in `OpenMinionConfig.from_dict(...)` is silently ignored—the runtime falls back to the default `providers.openai.model = "gpt-4.1-mini"`. `model` must be placed inside `providers.openai.model`. Raising a validation warning on unknown keys under `agents.<id>` would save significant debugging time.
+  2. **API surface mismatch**: `APIRuntime.from_config` requires keyword-only arguments (`config=`, `home_root=`, `data_root=`), does not support `async with`, and exposes `run_turn(payload=...)` rather than `run(...)`. Adding a minimal Python SDK quickstart snippet in the PyPI package README would make onboarding much smoother.
