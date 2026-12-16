@@ -70,7 +70,7 @@ def test_runtime_contract(monkeypatch, tmp_path, mode, status, attempts):
         if mode == "invalid" or (mode == "retry" and len(calls) == 1):
             body = "Invalid"
         if mode == "fenced":
-            body = chr(96)*3 + "json\n" + body + "\n" + chr(96)*3
+            body = "default: " + chr(96)*3 + "json\n" + body + "\n" + chr(96)*3
         return RuntimeTurnResult(id="test", channel="console", target="user", body=body,
                                  metadata={}, agent_id="default").as_payload()
 
@@ -78,6 +78,9 @@ def test_runtime_contract(monkeypatch, tmp_path, mode, status, attempts):
     monkeypatch.setattr(agent.APIRuntime, "from_config", lambda **kw: runtime)
     details = asyncio.run(agent.run_triage_with_details("a/b", 1))
     assert len(calls) == attempts and closed == [True]
+    assert len({call["session_id"] for call in calls}) == attempts
+    assert details["runtime"]["attempts"] == attempts
+    assert details["runtime"]["session_id"] == calls[-1]["session_id"]
     assert details["verification"]["status"] == status
     assert details["report"]["issue_number"] == 1
     assert details["verdict_source"].startswith("RULE" if status == "fallback" else "LLM")

@@ -7,6 +7,7 @@ import json
 import re
 import os
 from pathlib import Path
+from uuid import uuid4
 from typing import Callable, Literal
 
 import httpx
@@ -160,7 +161,9 @@ def _extract_json_verdict(obj: object) -> tuple[TriageReport | None, str]:
         return _extract_json_verdict(obj[-1]) if obj else (None, "")
     if isinstance(obj, str):
         raw = obj.strip()
-        candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
+        # Console transport can prefix the assistant body with its agent name.
+        content = raw.removeprefix("default:").strip()
+        candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.I)
         try:
             return TriageReport.model_validate_json(candidate), raw
         except ValueError:
@@ -253,7 +256,9 @@ async def run_triage_with_details(
         matched_raw = ""
         turn_result: object = {}
         for attempt in range(2):
-            turn_result = runtime.run_turn(payload={"message": prompt})
+            # Each complete snapshot is an independent task, including a retry.
+            session_id = f"triage-{uuid4().hex}"
+            turn_result = runtime.run_turn(payload={"message": prompt, "session_id": session_id})
             if asyncio.iscoroutine(turn_result):
                 turn_result = await turn_result
             parsed, matched_raw = _extract_json_verdict(turn_result)
@@ -311,6 +316,8 @@ async def run_triage_with_details(
                 "model": config.providers.openai.model,
                 "tool_scope": "READ_ONLY",
                 "elapsed_seconds": elapsed,
+                "attempts": attempt + 1,
+                "session_id": session_id,
                 "status": "completed",
             },
         }

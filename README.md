@@ -13,7 +13,7 @@ It inspects public GitHub issues/bounties, evaluates competition level (e.g. com
 
 [Recorded responses](examples/real-model-transcript.md) · [SDK coverage](BUILDING_BLOCKS_TESTED.md) · [Findings and proposed fix](WHAT_WE_LEARNED.md)
 
-These snapshots reflect the recording date. Live results can change. The video shows the original three tests. The current suite adds configuration, parsing, pagination and decision checks.
+These snapshots reflect the recording date. Live results can change. The demo combines 21 offline tests with excerpts from earlier successful model runs. It shortens waiting time. A [later run](STATUS.md) illustrates why a rule estimate needs a separate label.
 
 A contributor can use the same workflow on an OpenMinion or Cortensor issue before starting a PR. A signal is a comment containing an attempt, claim or PR/bot marker. One person can post several signals. The tool does not verify a payout, assignment or ownership.
 
@@ -70,6 +70,9 @@ Use the CLI flag --details to inspect the source, reply excerpt and verification
 - `@tool(min_scope="READ_ONLY", idempotent=True)`: Declares a read-only tool. The host invokes it directly before the model turn.
 
 ## What We Learned (Reproducible SDK Findings)
+
+Run `python repro_sdk_finding.py` to compare provider configuration and reproduce the contradictory migration hint. The [proposed patch](patches/0001-fix-legacy-provider-error-message.patch) corrects the hint in OpenMinion 0.1.27. See [the full report](WHAT_WE_LEARNED.md) for reproduction steps.
+
 - **What worked well**: `OpenMinionConfig.from_dict`, `APIRuntime.from_config`, `@tool(min_scope="READ_ONLY", idempotent=True)`, SQLite session/memory migrations, and Pydantic `TriageReport` ran end-to-end against live OpenAI-compatible model endpoints (`HTTP 200 OK`).
 - **Finding #1 — Silent Model Override Drop (`repro_sdk_finding.py`)**:
   - **Reproduce**: Run `python repro_sdk_finding.py`.
