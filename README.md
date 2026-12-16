@@ -2,7 +2,7 @@
 
 [Watch the 1m 50s demo with English captions](https://youtu.be/wAuELLwObhI) · [Community submission #229](https://github.com/cortensor/community-projects/pull/229) · [Run the offline checks](#setup--run) · [Read the SDK findings](WHAT_WE_LEARNED.md)
 
-A local-first, inspectable AI agent built with **OpenMinion 0.1 Python SDK** (`openminion==0.1.27`) for **Cortensor Hackathon #5**.
+A local-first, inspectable AI agent built with **OpenMinion 0.1 Python SDK** (`openminion==0.1.27`) for [Cortensor Hackathon #5 on DoraHacks](https://dorahacks.io/hackathon/2418/detail).
 
 It inspects public GitHub issues/bounties, evaluates competition level (e.g. comment count), and outputs a structured `TriageReport` JSON verdict (`GO` / `SKIP` / `NEEDS_INFO`) so builders can focus on high-ROI tasks.
 
