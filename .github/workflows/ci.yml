@@ -21,9 +21,7 @@ jobs:
         run: python -m pytest -v
       - name: Run OpenMinion 0.1.27 SDK bug repro
         run: python repro_sdk_finding.py
-      - name: Compare single-report handling across SDK and app
-        run: python repro_output_shape.py
-      - name: Compare direct and registered tool execution offline
-        run: python repro_tool_registry.py
+      - name: Run offline SDK comparisons including report and registry controls
+        run: python repro_sdk_matrix.py
       - name: Replay three recorded OpenMinion decisions without credentials
         run: python replay.py
