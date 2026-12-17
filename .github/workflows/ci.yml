@@ -25,3 +25,5 @@ jobs:
         run: python repro_output_shape.py
       - name: Compare direct and registered tool execution offline
         run: python repro_tool_registry.py
+      - name: Replay three recorded OpenMinion decisions without credentials
+        run: python replay.py
