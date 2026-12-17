@@ -25,3 +25,7 @@ jobs:
         run: python repro_sdk_matrix.py
       - name: Replay three recorded OpenMinion decisions without credentials
         run: python replay.py
+      - name: Compare GitHub review and CI reproductions with the recorded output
+        run: |
+          python repro_pr_review.py > "$RUNNER_TEMP/review.txt"
+          diff -u examples/pr-review-checks.txt "$RUNNER_TEMP/review.txt"
