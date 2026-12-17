@@ -29,3 +29,8 @@ jobs:
         run: |
           python repro_pr_review.py > "$RUNNER_TEMP/review.txt"
           diff -u examples/pr-review-checks.txt "$RUNNER_TEMP/review.txt"
+      - name: Rebuild the ranked contributor queue without credentials
+        run: |
+          python triage_queue.py --json
+          python queue_view.py
+          git diff --exit-code -- examples/queue.html
