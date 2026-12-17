@@ -7,7 +7,13 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,16 +27,10 @@ jobs:
         run: python -m pytest -v
       - name: Run OpenMinion 0.1.27 SDK bug repro
         run: python repro_sdk_finding.py
-      - name: Run offline SDK comparisons including report and registry controls
-        run: python repro_sdk_matrix.py
-      - name: Replay three recorded OpenMinion decisions without credentials
-        run: python replay.py
-      - name: Compare GitHub review and CI reproductions with the recorded output
+      - name: Verify model captures, review pages and SDK reproductions offline
+        run: python verify.py
+      - name: Check the standalone replay and queue CLIs
         run: |
-          python repro_pr_review.py > "$RUNNER_TEMP/review.txt"
-          diff -u examples/pr-review-checks.txt "$RUNNER_TEMP/review.txt"
-      - name: Rebuild the ranked contributor queue without credentials
-        run: |
+          python replay.py
           python triage_queue.py --json
-          python queue_view.py
-          git diff --exit-code -- examples/queue.html
+          python triage_queue.py --history examples/overlap
